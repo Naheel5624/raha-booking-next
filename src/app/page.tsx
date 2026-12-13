@@ -49,7 +49,7 @@ interface PaymentRecord {
   'Recorded At': string;
 }
 
-type Tab = 'dashboard' | 'new-booking' | 'today' | 'upcoming' | 'calendar' | 'payments';
+type Tab = 'dashboard' | 'new-booking' | 'today' | 'upcoming' | 'completed' | 'calendar' | 'payments';
 
 function fmtN(n: number) { return n.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
 function esc(s: string) { return s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;') : ''; }
@@ -284,7 +284,7 @@ export default function Home() {
 
   // Auto-refresh bookings when switching to data-heavy tabs
   useEffect(() => {
-    if (tab === 'today' || tab === 'upcoming' || tab === 'dashboard') {
+    if (tab === 'today' || tab === 'upcoming' || tab === 'completed' || tab === 'dashboard') {
       fetchBookings();
     }
     if (tab === 'payments') {
@@ -296,7 +296,7 @@ export default function Home() {
   // Periodic refresh every 30s so data stays live
   useEffect(() => {
     const interval = setInterval(() => {
-      if (tab === 'today' || tab === 'upcoming' || tab === 'dashboard') {
+      if (tab === 'today' || tab === 'upcoming' || tab === 'completed' || tab === 'dashboard') {
         fetchBookings();
       }
     }, 30000);
@@ -324,6 +324,11 @@ export default function Home() {
   const upcomingBks = bookings.filter((b) => b['Booking Status'] !== 'Cancelled' && b['Date'] >= today);
   const todayRevenue = todayBks.reduce((s, b) => s + (b['Amount Paid'] || 0), 0);
   const pendingBalance = upcomingBks.reduce((s, b) => s + (b['Balance Due'] || 0), 0);
+  // Completed events: past dates, newest first. Skip blank sheet rows.
+  const completedBks = bookings
+    .filter((b) => b['Booking ID'] && b['Date'] && b['Date'] < today && b['Booking Status'] !== 'Cancelled')
+    .sort((a, b) => b['Date'].localeCompare(a['Date']));
+  const completedBalance = completedBks.reduce((s, b) => s + (b['Balance Due'] || 0), 0);
 
   // Form helpers
   const total = parseFloat(form.totalAmount) || 0;
@@ -474,11 +479,11 @@ export default function Home() {
     setAlertMsg(null);
   };
 
-  const renderBookingsTable = (bks: Booking[], showActions = true) => {
+  const renderBookingsTable = (bks: Booking[], showActions = true, hideCancel = false, compact = false) => {
     if (!bks.length) return <div className="empty-state"><div className="icon">📭</div><h3>No bookings found</h3></div>;
     return (
       <div className="table-wrapper">
-        <table className="booking-table">
+        <table className={`booking-table${compact ? ' compact' : ''}`}>
           <thead><tr>
             <th>ID</th><th>Date</th><th>Event</th><th>Hall</th><th>Client</th><th>Time</th>
             <th>Total</th><th>Paid</th><th>Balance</th><th>Payment</th><th>Status</th>
@@ -508,7 +513,9 @@ export default function Home() {
                           <button className="btn btn-outline btn-sm" onClick={async () => { const hist = await fetchPaymentHistory(String(b['Booking ID'])); printReceipt(b as unknown as Record<string, string | number>, undefined, undefined, hist.length > 0 ? hist : undefined); }} title="Print Receipt">🖨️</button>
                           <button className="btn btn-outline btn-sm" onClick={() => { setEditModal({ id: b['Booking ID'], currentTotal: b['Total Amount'] }); setEditTotal(String(b['Total Amount'])); }} title="Edit Total">✏️</button>
                           <button className="btn btn-outline btn-sm" onClick={() => { setPayModal({ id: b['Booking ID'], total: b['Total Amount'], paid: b['Amount Paid'] }); setPayAmount(''); setPayDate(localDateStr()); setPayMethod('Cash'); }}>💳</button>{' '}
-                          <button className="btn btn-danger btn-sm" onClick={() => { setCancelId(b['Booking ID']); setCancelInfo({ event: b['Event Name'], client: b['Client Name'] }); }}>✕</button>
+                          {!hideCancel && (
+                            <button className="btn btn-danger btn-sm" onClick={() => { setCancelId(b['Booking ID']); setCancelInfo({ event: b['Event Name'], client: b['Client Name'] }); }}>✕</button>
+                          )}
                         </div>
                       )}
                     </td>
@@ -594,6 +601,7 @@ export default function Home() {
             ['new-booking', '➕', 'New Booking'],
             ['today', '📋', 'Today', todayBks.length],
             ['upcoming', '📅', 'Upcoming', upcomingBks.length],
+            ['completed', '✅', 'Completed', completedBks.length],
             ['calendar', '📆', 'Calendar'],
             ['payments', '💰', 'Payments', payments.length],
           ] as [Tab, string, string, number?][]).map(([key, icon, label, count]) => (
@@ -786,6 +794,29 @@ export default function Home() {
           <div className="card">
             <div className="card-header"><h2>📅 Upcoming Bookings</h2><button className="btn btn-outline btn-sm" onClick={fetchBookings}>↻ Refresh</button></div>
             <div className="card-body">{loading ? <div className="empty-state"><div className="icon">⏳</div><h3>Loading...</h3></div> : renderBookingsTable(upcomingBks)}</div>
+          </div>
+        )}
+
+        {/* COMPLETED EVENTS */}
+        {tab === 'completed' && (
+          <div className="card">
+            <div className="card-header"><h2>✅ Completed Events</h2><button className="btn btn-outline btn-sm" onClick={fetchBookings}>↻ Refresh</button></div>
+            <div className="card-body">
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
+                <div style={{ flex: '1 1 160px', background: 'var(--beige)', border: '1px solid var(--border-light)', borderRadius: 10, padding: '10px 14px' }}>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Completed Events</div>
+                  <div style={{ fontSize: 20, fontWeight: 700, color: 'var(--primary)' }}>{completedBks.length}</div>
+                </div>
+                <div style={{ flex: '1 1 160px', background: 'var(--beige)', border: '1px solid var(--border-light)', borderRadius: 10, padding: '10px 14px' }}>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Balance Still Due</div>
+                  <div style={{ fontSize: 20, fontWeight: 700, color: completedBalance > 0 ? '#B71C1C' : '#2E7D32' }}>₹{fmtN(completedBalance)}</div>
+                </div>
+              </div>
+              <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 14 }}>
+                Past events. You can add payments and edit the total amount here. This does not change any other row in the spreadsheet.
+              </p>
+              {loading ? <div className="empty-state"><div className="icon">⏳</div><h3>Loading...</h3></div> : renderBookingsTable(completedBks, true, true, true)}
+            </div>
           </div>
         )}
 
